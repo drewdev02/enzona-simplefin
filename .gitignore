@@ -1,0 +1,5 @@
+/enzona-simplefin
+*.tmp
+.enzona-simplefin-state.json
+state.json
+.DS_Store
