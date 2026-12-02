@@ -3,6 +3,9 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"strconv"
+	"strings"
+	"time"
 )
 
 const (
@@ -22,6 +25,9 @@ type Config struct {
 	RedirectURI  string
 	Scope        string
 	StatePath    string
+	ProxyURL     string
+	ForceHTTP1   bool
+	TLSTimeout   time.Duration
 }
 
 // Default returns a Config populated with defaults and optional environment overrides.
@@ -36,6 +42,18 @@ func Default() Config {
 		}
 	}
 
+	tlsTimeout := 30 * time.Second
+	if raw := strings.TrimSpace(os.Getenv("ENZONA_TLS_TIMEOUT")); raw != "" {
+		if d, err := time.ParseDuration(raw); err == nil && d > 0 {
+			tlsTimeout = d
+		} else if secs, err := strconv.Atoi(raw); err == nil && secs > 0 {
+			tlsTimeout = time.Duration(secs) * time.Second
+		}
+	}
+
+	forceHTTP1 := strings.EqualFold(os.Getenv("ENZONA_HTTP1"), "1") ||
+		strings.EqualFold(os.Getenv("ENZONA_HTTP1"), "true")
+
 	return Config{
 		APIBase:      envOr("ENZONA_API_BASE", DefaultAPIBase),
 		IdentityBase: envOr("ENZONA_IDENTITY_BASE", DefaultIdentityBase),
@@ -43,6 +61,9 @@ func Default() Config {
 		RedirectURI:  envOr("ENZONA_REDIRECT_URI", DefaultRedirectURI),
 		Scope:        envOr("ENZONA_SCOPE", DefaultScope),
 		StatePath:    statePath,
+		ProxyURL:     os.Getenv("ENZONA_PROXY"),
+		ForceHTTP1:   forceHTTP1,
+		TLSTimeout:   tlsTimeout,
 	}
 }
 

@@ -80,6 +80,9 @@ Environment variables:
   ENZONA_SIMPLEFIN_STATE   Path to state JSON (default ~/.config/enzona-simplefin/state.json)
   ENZONA_CLIENT_ID         Override EnZona OAuth2 client_id
   ENZONA_REDIRECT_URI      Override OAuth2 redirect_uri
+  ENZONA_PROXY             HTTP/SOCKS5 proxy URL for EnZona requests (also honors HTTPS_PROXY)
+  ENZONA_HTTP1             Set to 1/true to force HTTP/1.1 instead of HTTP/2
+  ENZONA_TLS_TIMEOUT       TLS handshake timeout (default 30s)
 `)
 }
 
@@ -97,6 +100,7 @@ func runAuth(cfg config.Config, args []string) error {
 		fs := flag.NewFlagSet("auth login", flag.ContinueOnError)
 		noBrowser := fs.Bool("no-browser", false, "Do not attempt to open the system browser")
 		redirectURI := fs.String("redirect-uri", cfg.RedirectURI, "OAuth2 redirect_uri")
+		bindNetworkFlags(fs, &cfg)
 		if err := fs.Parse(args[1:]); err != nil {
 			return err
 		}
@@ -133,12 +137,17 @@ func runAuth(cfg config.Config, args []string) error {
 			}
 		}
 
+		httpClient, err := newEnzonaHTTPClient(cfg)
+		if err != nil {
+			return err
+		}
 		authClient := &enzona.AuthClient{
 			IdentityBase: cfg.IdentityBase,
 			ClientID:     cfg.ClientID,
 			RedirectURI:  *redirectURI,
+			HTTP:         httpClient,
 		}
-		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 		defer cancel()
 
 		tokens, err := authClient.ExchangeCode(ctx, code, pkce)
@@ -241,6 +250,7 @@ func runToken(cfg config.Config, args []string) error {
 
 func runSync(cfg config.Config, args []string) error {
 	fs := flag.NewFlagSet("sync", flag.ContinueOnError)
+	bindNetworkFlags(fs, &cfg)
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -248,7 +258,10 @@ func runSync(cfg config.Config, args []string) error {
 	if err != nil {
 		return err
 	}
-	api := newEnzonaClient(cfg, st)
+	api, err := newEnzonaClient(cfg, st)
+	if err != nil {
+		return err
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 	defer cancel()
 
@@ -300,6 +313,7 @@ func runServe(cfg config.Config, args []string) error {
 	publicURL := fs.String("public-url", "", "Public base URL for SimpleFIN org/connection metadata")
 	syncTTL := fs.Duration("sync-ttl", 60*time.Second, "Minimum interval between EnZona syncs triggered by /accounts")
 	syncInterval := fs.Duration("sync-interval", 0, "Optional background sync interval (e.g. 15m; 0 disables)")
+	bindNetworkFlags(fs, &cfg)
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -308,7 +322,10 @@ func runServe(cfg config.Config, args []string) error {
 	if err != nil {
 		return err
 	}
-	api := newEnzonaClient(cfg, st)
+	api, err := newEnzonaClient(cfg, st)
+	if err != nil {
+		return err
+	}
 	srv := &simplefin.Server{
 		Store:     st,
 		Enzona:    api,
@@ -361,13 +378,34 @@ func runServe(cfg config.Config, args []string) error {
 	}
 }
 
-func newEnzonaClient(cfg config.Config, st *store.Store) *enzona.Client {
+func bindNetworkFlags(fs *flag.FlagSet, cfg *config.Config) {
+	fs.StringVar(&cfg.ProxyURL, "proxy", cfg.ProxyURL, "HTTP/SOCKS5 proxy URL for EnZona requests")
+	fs.BoolVar(&cfg.ForceHTTP1, "http1", cfg.ForceHTTP1, "Force HTTP/1.1 instead of HTTP/2")
+	fs.DurationVar(&cfg.TLSTimeout, "tls-timeout", cfg.TLSTimeout, "TLS handshake timeout")
+}
+
+func newEnzonaHTTPClient(cfg config.Config) (*http.Client, error) {
+	return enzona.NewHTTPClient(enzona.HTTPOptions{
+		ProxyURL:            cfg.ProxyURL,
+		ForceHTTP1:          cfg.ForceHTTP1,
+		TLSHandshakeTimeout: cfg.TLSTimeout,
+	})
+}
+
+func newEnzonaClient(cfg config.Config, st *store.Store) (*enzona.Client, error) {
+	httpClient, err := newEnzonaHTTPClient(cfg)
+	if err != nil {
+		return nil, err
+	}
 	authClient := &enzona.AuthClient{
 		IdentityBase: cfg.IdentityBase,
 		ClientID:     cfg.ClientID,
 		RedirectURI:  cfg.RedirectURI,
+		HTTP:         httpClient,
 	}
-	return enzona.NewClient(cfg.APIBase, authClient, st)
+	client := enzona.NewClient(cfg.APIBase, authClient, st)
+	client.HTTP = httpClient
+	return client, nil
 }
 
 func isLoopbackRedirect(raw string) bool {

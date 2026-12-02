@@ -30,17 +30,18 @@ type Client struct {
 	refreshMu sync.Mutex
 }
 
-// NewClient constructs a Client with safe defaults (30s timeout and America/Havana location).
+// NewClient constructs a Client with safe defaults (30s TLS handshake, 60s request timeout, and America/Havana location).
 func NewClient(apiBase string, auth *AuthClient, tokens TokenProvider) *Client {
 	loc, err := time.LoadLocation("America/Havana")
 	if err != nil {
 		loc = time.FixedZone("CST", -5*3600)
 	}
+	httpClient, _ := NewHTTPClient(HTTPOptions{})
 	return &Client{
 		APIBase:    strings.TrimRight(apiBase, "/"),
 		Auth:       auth,
 		Tokens:     tokens,
-		HTTP:       &http.Client{Timeout: 30 * time.Second},
+		HTTP:       httpClient,
 		Location:   loc,
 		RetryDelay: 350 * time.Millisecond,
 	}

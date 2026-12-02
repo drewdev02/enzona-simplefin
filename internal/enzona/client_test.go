@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -117,4 +118,60 @@ func makeFakeJWT(claims map[string]any) string {
 	raw, _ := json.Marshal(claims)
 	pl := base64.RawURLEncoding.EncodeToString(raw)
 	return hdr + "." + pl + ".sig"
+}
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) {
+	return f(r)
+}
+
+func TestNewHTTPClientOptionsAndExchangeRetryOnTLSTimeout(t *testing.T) {
+	c, err := NewHTTPClient(HTTPOptions{
+		ProxyURL:            "socks5://127.0.0.1:1080",
+		ForceHTTP1:          true,
+		TLSHandshakeTimeout: 45 * time.Second,
+	})
+	if err != nil {
+		t.Fatalf("NewHTTPClient: %v", err)
+	}
+	tr := c.Transport.(*http.Transport)
+	if tr.TLSHandshakeTimeout != 45*time.Second {
+		t.Fatalf("TLSHandshakeTimeout=%v, want 45s", tr.TLSHandshakeTimeout)
+	}
+	if tr.ForceAttemptHTTP2 {
+		t.Fatal("expected ForceAttemptHTTP2=false when ForceHTTP1=true")
+	}
+
+	var attempts atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(TokenSet{
+			AccessToken:  "ok-access",
+			RefreshToken: "ok-refresh",
+			ExpiresIn:    3600,
+		})
+	}))
+	defer srv.Close()
+
+	retryClient := &http.Client{
+		Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			if attempts.Add(1) == 1 {
+				return nil, errors.New("net/http: TLS handshake timeout")
+			}
+			return http.DefaultTransport.RoundTrip(r)
+		}),
+	}
+	auth := &AuthClient{
+		IdentityBase: srv.URL,
+		ClientID:     "cid",
+		RedirectURI:  "http://apk-callback",
+		HTTP:         retryClient,
+	}
+	toks, err := auth.ExchangeCode(context.Background(), "code123", PKCE{Verifier: "v"})
+	if err != nil {
+		t.Fatalf("ExchangeCode failed after TLS timeout retry: %v", err)
+	}
+	if toks.AccessToken != "ok-access" || attempts.Load() != 2 {
+		t.Fatalf("unexpected result toks=%+v attempts=%d", toks, attempts.Load())
+	}
 }

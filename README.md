@@ -28,6 +28,8 @@ go build ./cmd/enzona-simplefin
 ./enzona-simplefin serve --listen 127.0.0.1:8080 --public-url "http://127.0.0.1:8080"
 ```
 
+If EnZona sits behind a browser proxy/VPN or experiences slow TLS handshakes, pass `--proxy`, `--http1`, or `--tls-timeout` (or set `HTTPS_PROXY`, `ENZONA_PROXY`, `ENZONA_HTTP1=1`, `ENZONA_TLS_TIMEOUT=45s`).
+
 ## Tests
 
 ```bash

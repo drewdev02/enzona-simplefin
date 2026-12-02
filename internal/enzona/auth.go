@@ -134,31 +134,59 @@ func (a *AuthClient) Refresh(ctx context.Context, refreshToken string) (TokenSet
 func (a *AuthClient) tokenRequest(ctx context.Context, form url.Values) (TokenSet, error) {
 	httpClient := a.HTTP
 	if httpClient == nil {
-		httpClient = &http.Client{Timeout: 30 * time.Second}
+		var err error
+		httpClient, err = NewHTTPClient(HTTPOptions{})
+		if err != nil {
+			return TokenSet{}, err
+		}
 	}
 	endpoint := strings.TrimRight(a.IdentityBase, "/") + "/oauth2/token"
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, strings.NewReader(form.Encode()))
-	if err != nil {
-		return TokenSet{}, err
-	}
-	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 
-	resp, err := httpClient.Do(req)
-	if err != nil {
-		return TokenSet{}, err
-	}
-	defer resp.Body.Close()
+	const maxAttempts = 2
+	var lastErr error
+	for attempt := 0; attempt < maxAttempts; attempt++ {
+		if attempt > 0 {
+			timer := time.NewTimer(500 * time.Millisecond)
+			select {
+			case <-ctx.Done():
+				timer.Stop()
+				return TokenSet{}, ctx.Err()
+			case <-timer.C:
+			}
+		}
 
-	if resp.StatusCode != http.StatusOK {
-		// Drain body without logging or surfacing raw IdP error payload that may echo code/verifier.
-		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
-		return TokenSet{}, fmt.Errorf("%w (HTTP %d)", ErrAuthRejected, resp.StatusCode)
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, strings.NewReader(form.Encode()))
+		if err != nil {
+			return TokenSet{}, err
+		}
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+
+		resp, err := httpClient.Do(req)
+		if err != nil {
+			lastErr = err
+			// Retry safely only when failure happened before any HTTP request bytes were transmitted.
+			if isPreRequestTimeout(err) && attempt < maxAttempts-1 {
+				continue
+			}
+			return TokenSet{}, err
+		}
+
+		if resp.StatusCode != http.StatusOK {
+			// Drain body without logging or surfacing raw IdP error payload that may echo code/verifier.
+			_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
+			resp.Body.Close()
+			return TokenSet{}, fmt.Errorf("%w (HTTP %d)", ErrAuthRejected, resp.StatusCode)
+		}
+
+		var tokens TokenSet
+		err = json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&tokens)
+		resp.Body.Close()
+		if err != nil {
+			return TokenSet{}, fmt.Errorf("decode token response: %w", err)
+		}
+		tokens.ObtainedAt = time.Now().UTC().Unix()
+		return tokens, nil
 	}
 
-	var tokens TokenSet
-	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&tokens); err != nil {
-		return TokenSet{}, fmt.Errorf("decode token response: %w", err)
-	}
-	tokens.ObtainedAt = time.Now().UTC().Unix()
-	return tokens, nil
+	return TokenSet{}, lastErr
 }
