@@ -1,6 +1,10 @@
 # enzona-simplefin
 
-A lightweight Go CLI and HTTP server that wraps EnZona's OAuth2 + card balance/operations API and exposes it as a **SimpleFIN Bridge** (`v1` and `v2`) for personal finance tools such as Actual Budget, Sure, or custom scripts.
+A lightweight Go CLI and HTTP server that wraps EnZona's OAuth2 + card balance/operations API and exposes it as a **[SimpleFIN](https://www.simplefin.org/)** Bridge (`v1` and `v2`) for personal finance tools such as Actual Budget, Sure, or custom scripts.
+
+## What is SimpleFIN?
+
+[SimpleFIN](https://www.simplefin.org/) (*Simple Financial Interchange*) is an open, read-only protocol for sharing financial account balances and transactions with personal finance apps without handing over your banking credentials (described on the site as *"RSS for financial information"*). Apps exchange a one-time **Setup Token** (`POST /claim/{token}`) for a persistent **Access URL** using HTTP Basic Auth and read account data via `GET /accounts` — see the [SimpleFIN Protocol specification](https://www.simplefin.org/protocol.html). `enzona-simplefin` implements this server locally for EnZona so compatible apps can sync your cards directly.
 
 ## Features
 
